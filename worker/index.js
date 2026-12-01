@@ -22,7 +22,7 @@ for(const r of rows){
  }
  row.insertCell().append(detail);
 }
-list.append(table)}catch(e){list.textContent=e.message}}el('login').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));const result=await api('admin','POST',d);if(result.seed){el('loginStatus').textContent='Google Authenticator: Walke CSC, time based key: '+result.seed;return;}await load();populate();el('login').hidden=true;el('panel').hidden=false;e.target.reset();inquiries()}catch(e){el('loginStatus').textContent=e.message}};el('settingsForm').onsubmit=async e=>{e.preventDefault();let d=Object.fromEntries(new FormData(e.target));d.services=d.services.split('\\n').map(v=>v.trim()).filter(Boolean);for(let k of ['newMin','newMax','oldMin','oldMax'])d[k]=Number(d[k]);try{config=await api('settings','PUT',d);render();populate();el('saveStatus').textContent='बदलाव सेव हो गए।'}catch(e){el('saveStatus').textContent=e.message}};el('refresh').onclick=inquiries;el('logout').onclick=async()=>{try{await api('logout','POST',{});}catch(e){el('changeStatus').textContent=e.message;return;}el('panel').hidden=true;el('login').hidden=false;el('inquiries').replaceChildren();el('loginStatus').textContent=''};
+list.append(table)}catch(e){list.textContent=e.message}}el('login').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));const result=await api('admin','POST',d);if(result.seed){el('loginStatus').textContent='Google Authenticator: Walke CSC, time based key: '+result.seed;return;}el('loginStatus').textContent='';await load();populate();el('login').hidden=true;el('panel').hidden=false;e.target.reset();inquiries()}catch(e){el('loginStatus').textContent=e.message}};el('settingsForm').onsubmit=async e=>{e.preventDefault();let d=Object.fromEntries(new FormData(e.target));d.services=d.services.split('\\n').map(v=>v.trim()).filter(Boolean);for(let k of ['newMin','newMax','oldMin','oldMax'])d[k]=Number(d[k]);try{config=await api('settings','PUT',d);render();populate();el('saveStatus').textContent='बदलाव सेव हो गए।'}catch(e){el('saveStatus').textContent=e.message}};el('refresh').onclick=inquiries;el('logout').onclick=async()=>{try{await api('logout','POST',{});}catch(e){el('changeStatus').textContent=e.message;return;}el('panel').hidden=true;el('login').hidden=false;el('inquiries').replaceChildren();el('loginStatus').textContent=''};
 el('enroll').onclick=async()=>{try{const d=await api('enroll','POST',{});el('setupInfo').textContent=d.seed?'Google Authenticator में + दबाएँ, सेटअप कुंजी दर्ज करें चुनें और समय आधारित खाता बनाएँ। खाते का नाम Walke CSC रखें। कुंजी: '+d.seed:'Authenticator जुड़ा हुआ है।'}catch(e){el('setupInfo').textContent=e.message}};
 el('changePass').onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));try{await api('password','POST',d);e.target.reset();el('panel').hidden=true;el('login').hidden=false;el('inquiries').replaceChildren();el('loginStatus').textContent='Password changed. Sign in again.';el('setupInfo').textContent='';el('changeStatus').textContent='पासवर्ड बदल गया और Authenticator जुड़ गया।'}catch(e){el('changeStatus').textContent=e.message}};
 el('logout').addEventListener('click',()=>{el('setupInfo').textContent='';el('changeStatus').textContent='';el('changePass').reset()});
@@ -179,7 +179,7 @@ async function handle(req,env,device){
  const denied=await db.prepare('SELECT k FROM guard WHERE n>=2 AND until_ms>? AND k IN ('+placeholders+') LIMIT 1').bind(now,...keys).first();if(denied)return blocked();
  const d=await req.json();if(!await valid(d.code))return fail();
  if(!state?.active&&!d.otp){const seed=Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>alphabet[n&31]).join('');await db.prepare('INSERT OR IGNORE INTO auth(id,seed) VALUES(1,?)').bind(seed).run();const row=await db.prepare('SELECT seed,active FROM auth WHERE id=1').first();return row.active?json({error:'OTP required'},401):json({seed:row.seed})}
- if(!state?.seed||!/^\d{6}$/.test(d.otp||''))return fail();
+ if(!state?.seed||typeof d.otp!=='string'||!/^\d{6}$/.test(d.otp))return fail();
  const step=await otpStep(state.seed,d.otp,now);if(step<=state.last_step)return fail();
  const fresh=hex(crypto.getRandomValues(new Uint8Array(32)));
  const result=await db.prepare('UPDATE auth SET active=1,last_step=? WHERE id=1 AND last_step<?').bind(step,step).run();if(!result.meta.changes)return fail();
@@ -192,7 +192,7 @@ async function handle(req,env,device){
  const denied=await db.prepare('SELECT k FROM guard WHERE n>=2 AND until_ms>? AND k IN ('+placeholders+') LIMIT 1').bind(now,...keys).first();if(denied)return blocked();
  const d=await req.json();if(!await valid(d.old))return fail();
  if(typeof d.next!=='string'||d.next.length<12||d.next.length>128||d.next===d.old)return json({error:'Choose a new password of 12–128 characters.'},400);
- if(!state?.seed||!/^\d{6}$/.test(d.otp||''))return fail();
+ if(!state?.seed||typeof d.otp!=='string'||!/^\d{6}$/.test(d.otp))return fail();
  const step=await otpStep(state.seed,d.otp,now);if(step<=state.last_step)return fail();
  const salt=crypto.randomUUID(),hash=await passwordHash(d.next,salt);
  const result=await db.prepare('UPDATE auth SET hash=?,salt=?,last_step=? WHERE id=1 AND last_step<?').bind(hash,salt,step,step).run();if(!result.meta.changes)return fail();
