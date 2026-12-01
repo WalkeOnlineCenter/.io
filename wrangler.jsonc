@@ -1,0 +1,13 @@
+{
+  "name": "walkeonlinecenter",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "walkeonlinecenter-db",
+      "database_id": "f2f18a8a-527c-4cec-a315-e695693be836",
+      "migrations_dir": "drizzle"
+    }
+  ]
+}
