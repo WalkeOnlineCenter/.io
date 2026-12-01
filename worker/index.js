@@ -200,8 +200,12 @@ async function handle(req,env,device){
  }
  return original.fetch(req,env);
 }
-export default {async fetch(req,env){
+const secured={async fetch(req,env){
  const cookie=(req.headers.get('Cookie')||'').match(/(?:^|;\s*)__Host-walke=([a-f0-9-]{36})(?:;|$)/);
  const device=cookie?.[1]||crypto.randomUUID();
  try{const r=await handle(req,env,device);if(!cookie)r.headers.append('Set-Cookie','__Host-walke='+device+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=31536000');return r}catch{return json({error:'अभी अनुरोध पूरा नहीं हुआ। फिर प्रयास करें।'},503)}
 }};
+
+const pagesOrigin="https://walkeonlinecenter.github.io";
+const workerFetch=async(req,env)=>{const u=new URL(req.url),o=req.headers.get('Origin'),m=req.method;const publicApi=(u.pathname==='/api/settings'&&(m==='GET'||m==='OPTIONS'))||(u.pathname==='/api/inquire'&&(m==='POST'||m==='OPTIONS'));if(o===pagesOrigin&&publicApi){const h={'Access-Control-Allow-Origin':pagesOrigin,'Access-Control-Allow-Methods':'GET, POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type','Vary':'Origin'};if(m==='OPTIONS')return new Response(null,{status:204,headers:h});const res=await original.fetch(req,env);for(const [k,v] of Object.entries(h))res.headers.set(k,v);return res;}return secured.fetch(req,env);};
+export default {fetch:workerFetch};
