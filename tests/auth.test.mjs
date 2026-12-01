@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../worker/index.js';
+const origin='https://example.test';
+const db={prepare(sql){return {bind(){return this},async first(){if(sql.includes('FROM settings')||sql.includes('FROM auth')||sql.includes('FROM admin_sessions'))return null;throw Error(sql)}}}};
+const env={DB:db,ADMIN_CODE:'test-only-password'};
+const call=(path,options={})=>worker.fetch(new Request(origin+path,options),env);
+test('public page works without database guard',async()=>{const r=await call('/');assert.equal(r.status,200);assert.match(await r.text(),/name="otp"/)});
+test('public settings work',async()=>assert.equal((await call('/api/settings')).status,200));
+test('private inquiries reject anonymous requests',async()=>assert.equal((await call('/api/inquiries')).status,401));
+test('old password header cannot bypass session',async()=>assert.equal((await call('/api/inquiries',{headers:{'X-Admin-Code':env.ADMIN_CODE}})).status,401));
+test('cross-origin login rejected',async()=>assert.equal((await call('/api/admin',{method:'POST',headers:{Origin:'https://other.test'}})).status,403));
+test('logout clears cookie',async()=>{const r=await call('/api/logout',{method:'POST',headers:{Origin:origin}});assert.equal(r.status,200);assert.match(r.headers.get('set-cookie'),/__Host-walke-session=;.*Max-Age=0/)});
