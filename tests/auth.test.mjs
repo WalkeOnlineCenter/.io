@@ -11,3 +11,30 @@ test('private inquiries reject anonymous requests',async()=>assert.equal((await 
 test('old password header cannot bypass session',async()=>assert.equal((await call('/api/inquiries',{headers:{'X-Admin-Code':env.ADMIN_CODE}})).status,401));
 test('cross-origin login rejected',async()=>assert.equal((await call('/api/admin',{method:'POST',headers:{Origin:'https://other.test'}})).status,403));
 test('logout clears cookie',async()=>{const r=await call('/api/logout',{method:'POST',headers:{Origin:origin}});assert.equal(r.status,200);assert.match(r.headers.get('set-cookie'),/__Host-walke-session=;.*Max-Age=0/)});
+
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
+import { createHmac } from 'node:crypto';
+test('SQLite migration and complete admin lifecycle',async()=>{
+ const sql=new DatabaseSync(':memory:');
+ for(const file of ['0001_security.sql','0003_admin_sessions.sql'])sql.exec(readFileSync(new URL('../drizzle/'+file,import.meta.url),'utf8'));
+ const db={prepare(query){return {args:[],bind(...args){this.args=args;return this},async first(){return sql.prepare(query).get(...this.args)||null},async run(){return {meta:{changes:Number(sql.prepare(query).run(...this.args).changes)}}},async all(){return {results:sql.prepare(query).all(...this.args)}}}},async batch(items){sql.exec('BEGIN');try{const results=[];for(const item of items)results.push(await (item.query?.includes('RETURNING')?item.all():item.run()));sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}}};
+ const prepare=db.prepare;db.prepare=function(query){const item=prepare(query);item.query=query;return item};
+ const env={DB:db,ADMIN_CODE:'test-only-password'};
+ let cookie='__Host-walke=11111111-1111-4111-8111-111111111111';
+ const req=(path,method='GET',data)=>worker.fetch(new Request(origin+path,{method,headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'},...(data?{body:JSON.stringify(data)}:{})}),env);
+ const otp=(seed,step)=>{const bits=[...seed].map(c=>'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5,'0')).join('');const key=Buffer.from(bits.match(/.{8}/g).map(x=>parseInt(x,2)));const buf=Buffer.alloc(8);buf.writeBigUInt64BE(BigInt(step));const sig=createHmac('sha1',key).update(buf).digest();return String((sig.readUInt32BE(sig[19]&15)&0x7fffffff)%1000000).padStart(6,'0')};
+ const step=Math.floor(Date.now()/30000);
+ const enroll=await req('/api/admin','POST',{code:env.ADMIN_CODE});assert.equal(enroll.status,200);const {seed}=await enroll.json();assert.equal(seed.length,32);
+ const login=await req('/api/admin','POST',{code:env.ADMIN_CODE,otp:otp(seed,step)});assert.equal(login.status,200);const token=login.headers.get('set-cookie').match(/__Host-walke-session=([a-f0-9]{64})/)[0];cookie+='; '+token;assert.match(login.headers.get('set-cookie'),/HttpOnly; SameSite=Strict; Max-Age=1800/);
+ assert.equal((await req('/api/admin')).status,200);
+ assert.equal((await req('/api/admin','POST',{code:env.ADMIN_CODE,otp:otp(seed,step)})).status,401);
+ assert.equal((await req('/api/password','POST',{old:env.ADMIN_CODE,next:'new-test-password-123',otp:otp(seed,step+1)})).status,200);
+ assert.equal((await req('/api/admin')).status,401);
+ sql.prepare('UPDATE auth SET last_step=?').run(step-2);
+ const again=await req('/api/admin','POST',{code:'new-test-password-123',otp:otp(seed,step)});assert.equal(again.status,200);cookie=cookie.split(';')[0]+'; '+again.headers.get('set-cookie').match(/__Host-walke-session=([a-f0-9]{64})/)[0];
+ sql.exec('UPDATE admin_sessions SET expires_ms=0');assert.equal((await req('/api/admin')).status,401);
+ sql.exec('UPDATE admin_sessions SET expires_ms=9999999999999');assert.equal((await req('/api/logout','POST',{})).status,200);assert.equal((await req('/api/admin')).status,401);
+ assert.equal((await req('/api/admin','POST',{code:'wrong'})).status,401);assert.equal((await req('/api/admin','POST',{code:'wrong'})).status,429);assert.equal((await req('/')).status,200);
+ sql.close();
+});
