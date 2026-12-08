@@ -20,6 +20,16 @@ for(const r of rows){
  for(const value of [tr(r.service),r.message,new Date(r.created).toLocaleString('hi-IN',{timeZone:'Asia/Kolkata'})]){
   if(value){const p=document.createElement('p');p.textContent=value;detail.append(p)}
  }
+ if(r.tracked){
+  const control=document.createElement('select');control.setAttribute('aria-label',tr('आवेदन स्टेटस'));
+  const labels={received:'पूछताछ मिली',reviewing:'जाँच जारी',submitted:'आवेदन जमा',ready:'लेने के लिए तैयार',closed:'पूछताछ बंद'};
+  for(const [key,label] of Object.entries(labels))control.add(new Option(tr(label),key));
+  control.value=r.case_status;
+  const save=document.createElement('button');save.type='button';save.textContent=tr('स्टेटस सेव करें');
+  const note=document.createElement('p');note.setAttribute('role','status');
+  save.onclick=async()=>{save.disabled=true;try{await api('case','PUT',{id:r.id,status:control.value});note.textContent=tr('बदलाव सेव हो गए।')}catch(e){note.textContent=e.message}finally{save.disabled=false}};
+  detail.append(control,save,note);
+ }
  row.insertCell().append(detail);
 }
 list.append(table)}catch(e){list.textContent=e.message}}el('login').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));const result=await api('admin','POST',d);if(result.seed){el('loginStatus').textContent='Google Authenticator: Walke CSC, time based key: '+result.seed;return;}el('loginStatus').textContent='';await load();populate();el('login').hidden=true;el('panel').hidden=false;e.target.reset();inquiries()}catch(e){el('loginStatus').textContent=e.message}};el('settingsForm').onsubmit=async e=>{e.preventDefault();let d=Object.fromEntries(new FormData(e.target));d.services=d.services.split('\\n').map(v=>v.trim()).filter(Boolean);for(let k of ['newMin','newMax','oldMin','oldMax'])d[k]=Number(d[k]);try{config=await api('settings','PUT',d);render();populate();el('saveStatus').textContent='बदलाव सेव हो गए।'}catch(e){el('saveStatus').textContent=e.message}};el('refresh').onclick=inquiries;el('logout').onclick=async()=>{try{await api('logout','POST',{});}catch(e){el('changeStatus').textContent=e.message;return;}el('panel').hidden=true;el('login').hidden=false;el('inquiries').replaceChildren();el('loginStatus').textContent=''};
@@ -28,6 +38,7 @@ el('changePass').onsubmit=async e=>{e.preventDefault();const d=Object.fromEntrie
 el('logout').addEventListener('click',()=>{el('setupInfo').textContent='';el('changeStatus').textContent='';el('changePass').reset()});
 </script></body></html>`;
 const translations={
+ "आवेदन स्टेटस":"Application status","पूछताछ मिली":"Enquiry received","जाँच जारी":"Under review","आवेदन जमा":"Application submitted","लेने के लिए तैयार":"Ready for collection","पूछताछ बंद":"Enquiry closed","स्टेटस सेव करें":"Save status",
  "GP Mate · CSC सेंटर": "GP Mate · CSC Centre",
  "ऑफर": "Offers",
  "सेवाएँ": "Services",
@@ -144,7 +155,7 @@ const englishPage=englishMarkup+'<script>'+englishScript;
 function language(req){const choice=new URL(req.url).searchParams.get('lang');if(choice==='en'||choice==='hi')return choice;return /(?:^|;\s*)walke_lang=en(?:;|$)/.test(req.headers.get('Cookie')||'')?'en':'hi'}
 const json=(v,status=200)=>Response.json(v,{status,headers:{'Cache-Control':'no-store'}});
 async function settings(db){const row=await db.prepare('SELECT data FROM settings WHERE id=1').first();if(!row)return defaults;const saved=JSON.parse(row.data);if(saved.contact==='GP Mate, बालाघाट, मध्य प्रदेश')saved.contact=defaults.contact;return saved}
-const original={async fetch(req,env){const path=new URL(req.url).pathname;try{if(path==='/')return new Response(language(req)==='en'?englishPage:page,{headers:{'Set-Cookie':'walke_lang='+language(req)+'; Path=/; Secure; SameSite=Lax; Max-Age=31536000','Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}});if(path==='/api/settings'&&req.method==='GET')return json(await settings(env.DB));if(path==='/api/inquire'&&req.method==='POST'){const d=await req.json();if(typeof d.name!=='string'||!d.name.trim()||d.name.length>100||(d.address!=null && (typeof d.address!=='string'||d.address.length>300))||typeof d.phone!=='string'||!/^[0-9]{10}$/.test(d.phone)||typeof d.service!=='string'||d.service.length>150||typeof d.message!=='string'||d.message.length>1000)return json({error:'कृपया सही जानकारी भरें।'},400);const c=await settings(env.DB);if(![...c.services,'अन्य सेवा'].includes(d.service))return json({error:'सेवा चुनें।'},400);await env.DB.prepare('INSERT INTO inquiries(name,phone,service,message,created,address) VALUES(?,?,?,?,?,?)').bind(d.name.trim(),d.phone,d.service,d.message.trim(),new Date().toISOString(),d.address?.trim()||null).run();return json({ok:true})}if(path==='/api/admin'&&req.method==='GET')return json({ok:true});if(path==='/api/inquiries'&&req.method==='GET')return json((await env.DB.prepare('SELECT * FROM inquiries ORDER BY id DESC LIMIT 500').all()).results);if(path==='/api/settings'&&req.method==='PUT'){const d=await req.json();const keys=['newMin','newMax','oldMin','oldMax'];if(!keys.every(k=>Number.isInteger(d[k])&&d[k]>=0&&d[k]<=100)||d.newMin>d.newMax||d.oldMin>d.oldMax||!Array.isArray(d.services)||!d.services.length||d.services.length>100||!d.services.every(s=>typeof s==='string'&&s.trim()&&s.length<=150)||typeof d.terms!=='string'||d.terms.length>6000||typeof d.contact!=='string'||d.contact.length>500)return json({error:'छूट की सीमा और सेवाएँ जाँचें।'},400);const clean={newMin:d.newMin,newMax:d.newMax,oldMin:d.oldMin,oldMax:d.oldMax,services:d.services,terms:d.terms,contact:d.contact};await env.DB.prepare('INSERT INTO settings(id,data) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').bind(JSON.stringify(clean)).run();return json(clean)}return json({error:'पेज नहीं मिला'},404)}catch(err){console.error(err);return json({error:'सेवा अभी उपलब्ध नहीं है। फिर प्रयास करें।'},500)}}};
+const original={async fetch(req,env){const path=new URL(req.url).pathname;try{if(path==='/')return new Response(language(req)==='en'?englishPage:page,{headers:{'Set-Cookie':'walke_lang='+language(req)+'; Path=/; Secure; SameSite=Lax; Max-Age=31536000','Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}});if(path==='/api/settings'&&req.method==='GET')return json(await settings(env.DB));if(path==='/api/inquire'&&req.method==='POST'){const d=await req.json();if(typeof d.name!=='string'||!d.name.trim()||d.name.length>100||(d.address!=null && (typeof d.address!=='string'||d.address.length>300))||typeof d.phone!=='string'||!/^[0-9]{10}$/.test(d.phone)||typeof d.service!=='string'||d.service.length>150||typeof d.message!=='string'||d.message.length>1000)return json({error:'कृपया सही जानकारी भरें।'},400);const c=await settings(env.DB);if(![...c.services,'अन्य सेवा'].includes(d.service))return json({error:'सेवा चुनें।'},400);const fields=[d.name.trim(),d.phone,d.service,d.message.trim(),new Date().toISOString(),d.address?.trim()||null];if(env.STATUS_TRACKING==='1'){const code=hex(crypto.getRandomValues(new Uint8Array(20)));await env.DB.prepare('INSERT INTO inquiries(name,phone,service,message,created,address,tracking_hash) VALUES(?,?,?,?,?,?,?)').bind(...fields,await digest(code)).run();return json({ok:true,tracking:'WALKE-'+code.toUpperCase().match(/.{8}/g).join('-')})}await env.DB.prepare('INSERT INTO inquiries(name,phone,service,message,created,address) VALUES(?,?,?,?,?,?)').bind(...fields).run();return json({ok:true})}if(path==='/api/admin'&&req.method==='GET')return json({ok:true});if(path==='/api/inquiries'&&req.method==='GET')return json((await env.DB.prepare((env.STATUS_TRACKING==='1'?'SELECT id,name,phone,service,message,created,address,case_status,(tracking_hash IS NOT NULL) AS tracked FROM inquiries ORDER BY id DESC LIMIT 500':'SELECT id,name,phone,service,message,created,address FROM inquiries ORDER BY id DESC LIMIT 500')).all()).results);if(path==='/api/settings'&&req.method==='PUT'){const d=await req.json();const keys=['newMin','newMax','oldMin','oldMax'];if(!keys.every(k=>Number.isInteger(d[k])&&d[k]>=0&&d[k]<=100)||d.newMin>d.newMax||d.oldMin>d.oldMax||!Array.isArray(d.services)||!d.services.length||d.services.length>100||!d.services.every(s=>typeof s==='string'&&s.trim()&&s.length<=150)||typeof d.terms!=='string'||d.terms.length>6000||typeof d.contact!=='string'||d.contact.length>500)return json({error:'छूट की सीमा और सेवाएँ जाँचें।'},400);const clean={newMin:d.newMin,newMax:d.newMax,oldMin:d.oldMin,oldMax:d.oldMax,services:d.services,terms:d.terms,contact:d.contact};await env.DB.prepare('INSERT INTO settings(id,data) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').bind(JSON.stringify(clean)).run();return json(clean)}return json({error:'पेज नहीं मिला'},404)}catch(err){console.error(err);return json({error:'सेवा अभी उपलब्ध नहीं है। फिर प्रयास करें।'},500)}}};
 const encoder=new TextEncoder();
 const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const hex=bytes=>Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
@@ -169,7 +180,7 @@ function withSession(response,token='',age=0){response.headers.append('Set-Cooki
 async function handle(req,env,device){
  const db=env.DB,now=Date.now(),url=new URL(req.url),path=url.pathname;
  if(path==='/'||(path==='/api/settings'&&req.method==='GET')||path==='/api/inquire')return original.fetch(req,env);
- if(!['/api/admin','/api/inquiries','/api/settings','/api/password','/api/enroll','/api/logout'].includes(path))return json({},404);
+ if(!['/api/admin','/api/inquiries','/api/settings','/api/password','/api/enroll','/api/logout','/api/case'].includes(path))return json({},404);
  if(req.method!=='GET'&&req.headers.get('Origin')!==url.origin)return json({error:'Invalid origin'},403);
  const ip=req.headers.get('CF-Connecting-IP'),keys=['device:'+device];if(ip)keys.push('ip:'+await digest(ip));
  const placeholders=keys.map(()=>'?').join(',');
@@ -191,6 +202,7 @@ async function handle(req,env,device){
  return withSession(json({ok:true}),fresh,1800);
  }
  if(!tokenHash||!await db.prepare('SELECT token_hash FROM admin_sessions WHERE token_hash=? AND expires_ms>?').bind(tokenHash,now).first())return json({error:'Session expired. Sign in again.'},401);
+ if(path==='/api/case'&&req.method==='PUT')return changeCase(req,env);
  if(path==='/api/enroll'&&req.method==='POST')return json({active:true});
  if(path==='/api/password'&&req.method==='POST'){
  const denied=await db.prepare('SELECT k FROM guard WHERE n>=2 AND until_ms>? AND k IN ('+placeholders+') LIMIT 1').bind(now,...keys).first();if(denied)return blocked();
@@ -210,6 +222,90 @@ const secured={async fetch(req,env){
  try{const r=await handle(req,env,device);if(!cookie)r.headers.append('Set-Cookie','__Host-walke='+device+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=31536000');return r}catch{return json({error:'अभी अनुरोध पूरा नहीं हुआ। फिर प्रयास करें।'},503)}
 }};
 
+const caseStatuses=new Set(['received','reviewing','submitted','ready','closed']);
+function readTracking(value){
+ if(typeof value!=='string'||value.length>80)return '';
+ const code=value.trim().replace(/^WALKE[- ]?/i,'').replace(/[\s-]/g,'').toLowerCase();
+ return /^[a-f0-9]{40}$/.test(code)?code:'';
+}
+async function caseLookup(req,env){
+ if(env.STATUS_TRACKING!=='1')return json({error:'Tracking is not available yet.'},503);
+ const body=await req.json().catch(()=>null),code=readTracking(body?.code);
+ if(!code)return json({error:'Enter the tracking code from your enquiry confirmation.'},400);
+ const row=await env.DB.prepare('SELECT case_status AS status, COALESCE(case_updated,created) AS updated FROM inquiries WHERE tracking_hash=?').bind(await digest(code)).first();
+ return row?json(row):json({error:'No record matches this tracking code.'},404);
+}
+async function changeCase(req,env){
+ if(env.STATUS_TRACKING!=='1')return json({error:'Tracking is not enabled.'},503);
+ const d=await req.json().catch(()=>null);
+ if(!d||!Number.isSafeInteger(d.id)||d.id<1||!caseStatuses.has(d.status))return json({error:'Invalid status or enquiry.'},400);
+ const r=await env.DB.prepare('UPDATE inquiries SET case_status=?,case_updated=? WHERE id=? AND tracking_hash IS NOT NULL').bind(d.status,new Date().toISOString(),d.id).run();
+ return r.meta.changes?json({ok:true}):json({error:'This enquiry has no tracking code.'},404);
+}
+const whatsappHome='https://walkeonlinecenter.github.io/.io/';
+const waMenu='Walke Online Center GP Mate\nकृपया 1, 2, 3 या 4 भेजें:\n1. आय प्रमाण पत्र\n2. मूलनिवासी प्रमाण पत्र\n3. नया PAN / सुधार\n4. आवेदन स्टेटस\nआधार, PAN, OTP या दस्तावेज़ की फोटो चैट में न भेजें।';
+function waReply(body){
+ const word=String(body??'').normalize('NFKC').trim().toLowerCase();
+ if(['hi','hello','hey','menu','नमस्ते','मेनू'].includes(word))return waMenu;
+ if(['4','४','status','स्टेटस'].includes(word))return 'अपनी रसीद का ट्रैकिंग कोड वेबसाइट में डालें: '+whatsappHome+'#track-application\nकोड चैट में न भेजें।';
+ const common='\nपूरी गाइड: '+whatsappHome+'#document-guide\nआधार, PAN, OTP या दस्तावेज़ की फोटो चैट में न भेजें।';
+ if(['1','१','आय'].includes(word))return 'आय प्रमाण पत्र: अपनी पहचान, पते और पारिवारिक आय की जानकारी तैयार रखें। मान्य आय प्रमाण की पुष्टि केंद्र से करें।'+common;
+ if(['2','२','मूलनिवासी'].includes(word))return 'मूलनिवासी प्रमाण पत्र: पहचान और मध्य प्रदेश में निवास का प्रमाण तैयार रखें। मान्य प्रमाण की पुष्टि केंद्र से करें।'+common;
+ if(['3','३','pan'].includes(word))return 'नया PAN: पहचान, पते और जन्मतिथि के प्रमाण तैयार रखें। PAN सुधार: मौजूदा PAN और सही जानकारी का प्रमाण तैयार रखें।'+common;
+ return '';
+}
+async function whatsappWebhook(req,env){
+ const url=new URL(req.url);
+ if(env.WHATSAPP_ENABLED!=='1'||!env.WA_VERIFY_TOKEN||!env.WA_APP_SECRET||!env.WA_ACCESS_TOKEN||!/^\d+$/.test(env.WA_PHONE_NUMBER_ID||'')||!/^v\d+\.0$/.test(env.WA_GRAPH_VERSION||''))return json({},404);
+ if(req.method==='GET'){
+  const challenge=url.searchParams.get('hub.challenge');
+  return url.searchParams.get('hub.mode')==='subscribe'&&url.searchParams.get('hub.verify_token')===env.WA_VERIFY_TOKEN&&/^\d{1,40}$/.test(challenge||'')
+   ?new Response(challenge,{headers:{'Content-Type':'text/plain','Cache-Control':'no-store'}}):json({},403);
+ }
+ if(req.method!=='POST')return json({},405);
+ const signature=req.headers.get('X-Hub-Signature-256')?.match(/^sha256=([a-f0-9]{64})$/i)?.[1];
+ if(!signature)return json({},403);
+ if(Number(req.headers.get('Content-Length')||0)>262144)return json({},413);
+ const raw=await req.arrayBuffer();
+ if(raw.byteLength>262144)return json({},413);
+ const key=await crypto.subtle.importKey('raw',encoder.encode(env.WA_APP_SECRET),{name:'HMAC',hash:'SHA-256'},false,['verify']);
+ if(!await crypto.subtle.verify('HMAC',key,Uint8Array.from(signature.match(/../g),x=>parseInt(x,16)),raw))return json({},403);
+ let event;
+ try{event=JSON.parse(new TextDecoder().decode(raw))}catch{return json({},400)}
+ if(event?.object!=='whatsapp_business_account'||!Array.isArray(event.entry))return json({ok:true});
+ const now=Date.now();
+ let retry=false,didWork=false;
+ for(const entry of event.entry)for(const change of (Array.isArray(entry.changes)?entry.changes:[])){
+  const v=change.value;
+  if(change.field!=='messages'||v?.metadata?.phone_number_id!==env.WA_PHONE_NUMBER_ID||!Array.isArray(v.messages))continue;
+  for(const msg of v.messages){
+   if(msg?.type!=='text'||typeof msg.id!=='string'||msg.id.length>250||!/^\d{7,15}$/.test(msg.from||''))continue;
+   const timestamp=Number(msg.timestamp)*1000;
+   if(!Number.isFinite(timestamp)||timestamp>now+300000||timestamp<now-23*3600000)continue;
+   const reply=waReply(msg.text?.body);
+   if(!reply)continue;
+   const hash=await digest(msg.id);
+   const claim=await env.DB.prepare('INSERT OR IGNORE INTO wa_delivery_receipts(event_hash,seen_ms) VALUES(?,?)').bind(hash,now).run();
+   if(!claim.meta.changes)continue;
+   didWork=true;
+   let upstream;
+   try{
+    upstream=await fetch('https://graph.facebook.com/'+env.WA_GRAPH_VERSION+'/'+env.WA_PHONE_NUMBER_ID+'/messages',{
+     method:'POST',headers:{Authorization:'Bearer '+env.WA_ACCESS_TOKEN,'Content-Type':'application/json'},
+     body:JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to:msg.from,type:'text',text:{preview_url:false,body:reply}}),
+     signal:AbortSignal.timeout(8000)
+    });
+   }catch{continue} // Avoid duplicates if the send outcome is unknown.
+   if(upstream.status===429||upstream.status>=500){
+    await env.DB.prepare('DELETE FROM wa_delivery_receipts WHERE event_hash=?').bind(hash).run();
+    retry=true;
+   }
+  }
+ }
+ if(didWork)await env.DB.prepare('DELETE FROM wa_delivery_receipts WHERE seen_ms<?').bind(now-7*86400000).run();
+ return json({ok:!retry},retry?503:200);
+}
+
 const pagesOrigin="https://walkeonlinecenter.github.io";
-const workerFetch=async(req,env)=>{const u=new URL(req.url),o=req.headers.get('Origin'),m=req.method;const publicApi=(u.pathname==='/api/settings'&&(m==='GET'||m==='OPTIONS'))||(u.pathname==='/api/inquire'&&(m==='POST'||m==='OPTIONS'));if(o===pagesOrigin&&publicApi){const h={'Access-Control-Allow-Origin':pagesOrigin,'Access-Control-Allow-Methods':'GET, POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type','Vary':'Origin'};if(m==='OPTIONS')return new Response(null,{status:204,headers:h});const res=await original.fetch(req,env);for(const [k,v] of Object.entries(h))res.headers.set(k,v);return res;}return secured.fetch(req,env);};
+const workerFetch=async(req,env)=>{const u=new URL(req.url),o=req.headers.get('Origin'),m=req.method;if(u.pathname==='/webhook/whatsapp'){try{return await whatsappWebhook(req,env)}catch{return json({},503)}}const lookup=u.pathname==='/api/track'&&(m==='POST'||m==='OPTIONS');const publicApi=lookup||(u.pathname==='/api/settings'&&(m==='GET'||m==='OPTIONS'))||(u.pathname==='/api/inquire'&&(m==='POST'||m==='OPTIONS'));if(o===pagesOrigin&&publicApi){const h={'Access-Control-Allow-Origin':pagesOrigin,'Access-Control-Allow-Methods':'GET, POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type','Vary':'Origin'};if(m==='OPTIONS')return new Response(null,{status:204,headers:h});const res=lookup?await caseLookup(req,env):await original.fetch(req,env);for(const [k,v] of Object.entries(h))res.headers.set(k,v);return res;}return secured.fetch(req,env);};
 export default {fetch:workerFetch};
